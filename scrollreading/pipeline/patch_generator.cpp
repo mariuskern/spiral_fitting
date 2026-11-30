@@ -1,3 +1,7 @@
+// Modified in November 2026 to report rejected seed coordinates and their surface
+// value, including a conversion hint for binary 0/1 surfaces. Seeds must have
+// surface value 255; seed validation and patch generation are unchanged.
+
 #include <iostream>
 #include <cmath>
 
@@ -416,8 +420,13 @@ PatchGenerator::~PatchGenerator(void)
 
 bool PatchGenerator::SetSeed(const std::vector<float> &seed)
 {  
-    if (ZARRRead_1(surfaceZarr,seed[2],seed[1],seed[0]) != 255)
-	  return false;
+    const unsigned surfaceValue = ZARRRead_1(surfaceZarr,seed[2],seed[1],seed[0]);
+    if (surfaceValue != 255) {
+        printf("Seed XYZ=(%.0f, %.0f, %.0f) has surface value %u; expected 255. "
+               "Binary 0/1 surfaces must be converted to 0/255 with prepare_surface.py.\n",
+               seed[0], seed[1], seed[2], surfaceValue);
+        return false;
+    }
 
     for(int x=0; x<SHEET_SIZE; x++)
     for(int y=0; y<SHEET_SIZE; y++)

@@ -1,16 +1,16 @@
 # Parameters shared by several programs
-OUTPUT_DIR="d:/pipelineOutput"
+OUTPUT_DIR='/mnt/c/Users/mariu/Documents/Arbeit/spiral fitting/repo/scrollreading/out'
 VOL_OFFSET_X=0
 VOL_OFFSET_Y=0
 VOL_OFFSET_Z=0
-VOL_SIZE_X=6621
-VOL_SIZE_Y=6621
-VOL_SIZE_Z=20974
+VOL_SIZE_X=800
+VOL_SIZE_Y=800
+VOL_SIZE_Z=800
 QUADMESH_SIZE=4
 VOXEL_SIZE=9
 RANDOM_SEED=124
-VOLUME_ZARR="/mnt/c/Users/mariu/Documents/Arbeit/spiral fitting/repo/data/332/volume/332.zarr"
-SURFACE_ZARR="/mnt/c/Users/mariu/Documents/Arbeit/spiral fitting/repo/data/332/332_surface_prediction.zarr"
+VOLUME_ZARR='/mnt/c/Users/mariu/Documents/Arbeit/spiral fitting/repo/data/332_large/volume/data.zarr'
+SURFACE_ZARR='/mnt/c/Users/mariu/Documents/Arbeit/spiral fitting/repo/data/332_large/surface_prediction/final_output_squeeze_binarised_scrollreading_255.zarr'
 # The initial seed point
 SEED_X=4052
 SEED_Y=2763

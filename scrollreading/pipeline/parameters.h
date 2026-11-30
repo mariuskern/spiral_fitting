@@ -1,16 +1,16 @@
 /* Parameters shared by several programs */
-#define OUTPUT_DIR "d:/pipelineOutput"
+#define OUTPUT_DIR "/mnt/c/Users/mariu/Documents/Arbeit/spiral fitting/repo/scrollreading/out"
 #define VOL_OFFSET_X 0
 #define VOL_OFFSET_Y 0
 #define VOL_OFFSET_Z 0
-#define VOL_SIZE_X 6621
-#define VOL_SIZE_Y 6621
-#define VOL_SIZE_Z 20974
+#define VOL_SIZE_X 800
+#define VOL_SIZE_Y 800
+#define VOL_SIZE_Z 800
 #define QUADMESH_SIZE 4
 #define VOXEL_SIZE 9
 #define RANDOM_SEED 124
-#define VOLUME_ZARR "/mnt/c/Users/mariu/Documents/Arbeit/spiral fitting/repo/data/332/volume/332.zarr"
-#define SURFACE_ZARR "/mnt/c/Users/mariu/Documents/Arbeit/spiral fitting/repo/data/332/332_surface_prediction.zarr"
+#define VOLUME_ZARR "/mnt/c/Users/mariu/Documents/Arbeit/spiral fitting/repo/data/332_large/volume/data.zarr"
+#define SURFACE_ZARR "/mnt/c/Users/mariu/Documents/Arbeit/spiral fitting/repo/data/332_large/surface_prediction/final_output_squeeze_binarised_scrollreading_255.zarr"
 /* The initial seed point */
 #define SEED_X 4052
 #define SEED_Y 2763
