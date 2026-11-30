@@ -245,3 +245,10 @@ python fit_spiral.py --dataset "<dataset>"
 See the [main guide](../README.md#4-run-the-pipeline) for other fit arguments,
 then [visualize the meshes](../README.md#5-visualize-fitted-meshes-on-ct-slices)
 or [export flattened CT segments](vc3d.md#export-segments-for-2d-ink-detection).
+
+## 9. Refine with winding models (optional)
+
+Follow the [Winding Models guide](../../winding_models/README.md) to predict
+winding crossings from the CT volume using the fitted checkpoint, exported
+meshes and scroll axis. Register the crossing data with the dataset and rerun
+the fitter with `dense_spacing_mode` set to `winding_model` to refine the fit.
