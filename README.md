@@ -84,6 +84,18 @@ surface predictions, tracks, patches, fiber directions and winding constraints.
 
 This project is a work in progress.
 
+## Limitations
+
+- This project brings together several methods for generating inputs for spiral fitting.
+- The quality of the inputs produced by each method and the relative importance of those inputs for spiral fitting remain to be assessed.
+- The applicability of the workflow to entire scrolls remains to be established.
+
+## Future work
+
+- Evaluate every method based on the quality of the inputs it generates.
+- Determine how much each input contributes to spiral fitting performance.
+- Scale the workflow to process entire scrolls and assess its performance at that scale.
+
 ## Sources
 
 This project uses code from multiple sources. The component READMEs list the specific versions/commits and the locations of original code copies.
