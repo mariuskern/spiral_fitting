@@ -16,27 +16,46 @@ def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path, help="Constraint output directory")
     parser.add_argument("--out", type=Path, help="Save the initial view instead of opening a window")
-    parser.add_argument("--z-range", type=float, nargs=2, metavar=("MIN", "MAX"), help="Inclusive original Z range")
-    parser.add_argument("--z-exaggeration", type=float, default=1)
-    parser.add_argument("--hide-labels", action="store_true")
+    parser.add_argument("--z-range", type=float, nargs=2, metavar=("MIN", "MAX"),
+                        help="Keep constraints and axis in this original-Z interval (inclusive) in both plots; also limit CT slice browsing. Does not crop X/Y")
+    parser.add_argument("--right-z-range", type=float, nargs=2, metavar=("MIN", "MAX"),
+                        help="Limit constraints, axis and CT browsing only in the right plot to this original-Z interval (inclusive); intersects --z-range if supplied")
+    parser.add_argument("--z-exaggeration", type=float, default=1,
+                        help="Visual Z stretch in the left 3D plot only (default: 1); does not change coordinates")
+    parser.add_argument("--hide-labels", action="store_true",
+                        help="Hide relative-winding text labels; keep points and lines")
+    parser.add_argument("--winding-labels-only", action="store_true",
+                        help="Label relative-winding points in the right plot with only wind_a (e.g. 1), omitting the group name; --hide-labels takes precedence")
     parser.add_argument("--ct", nargs="?", const="auto",
                         help="Optional CT overlay; omit --ct for constraints only. With --ct but no path, infer CT from the source pipeline config")
     parser.add_argument("--no-ct", action="store_true",
                         help="Disable all CT loading and path inference; overrides --ct and ignores CT options")
     parser.add_argument("--ct-dataset", help="Array path inside a CT Zarr group")
     parser.add_argument("--ct-scale", type=float, nargs=3, metavar=("Z", "Y", "X"),
-                        help="CT voxel to original voxel factors (explicit CT default: 1 1 1)")
+                        help="Original voxels per CT voxel, in Z Y X order (explicit CT default: 1 1 1; inferred CT: report scale_zyx)")
     parser.add_argument("--ct-origin", type=float, nargs=3, default=[0, 0, 0], metavar=("Z", "Y", "X"),
-                        help="Original voxel coordinate of the first CT voxel, for a cropped CT")
-    parser.add_argument("--slice", type=int, help="Initial slice index in the supplied CT array")
-    parser.add_argument("--slice-thickness", type=float, help="Original Z thickness of the point overlay; default: one CT slice")
-    parser.add_argument("--ct-window", type=float, nargs=2, metavar=("MIN", "MAX"), help="Fixed grayscale window")
-    parser.add_argument("--ct-alpha", type=float, default=1)
+                        help="Original Z Y X coordinate of CT voxel (0,0,0), for an already cropped CT (default: 0 0 0); does not crop the CT")
+    parser.add_argument("--slice", type=int,
+                        help="Initial zero-based CT array index; original Z = ct_origin_z + index * ct_scale_z. Default: first allowed slice")
+    parser.add_argument("--slice-thickness", type=float,
+                        help="Full Z thickness for constraint points in the right plot: slice_Z +/- thickness/2, in original voxels (default: ct_scale_z). CT stays a single slice")
+    parser.add_argument("--ct-window", type=float, nargs=2, metavar=("MIN", "MAX"),
+                        help="CT intensities mapped to black/white; controls contrast, not spatial extent. Default: initial slice's nonzero 0.5/99.5 percentiles")
+    parser.add_argument("--ct-alpha", type=float, default=1,
+                        help="CT image opacity from 0 (invisible) to 1 (opaque, default); does not affect constraint points")
     args = parser.parse_args(argv)
     if not np.isfinite(args.z_exaggeration) or args.z_exaggeration <= 0:
         parser.error("--z-exaggeration must be positive and finite")
     if args.z_range is not None and (not np.isfinite(args.z_range).all() or args.z_range[0] > args.z_range[1]):
         parser.error("--z-range requires finite MIN <= MAX")
+    if args.right_z_range is not None:
+        if not np.isfinite(args.right_z_range).all() or args.right_z_range[0] > args.right_z_range[1]:
+            parser.error("--right-z-range requires finite MIN <= MAX")
+        if args.z_range is not None:
+            args.right_z_range = [max(args.z_range[0], args.right_z_range[0]),
+                                  min(args.z_range[1], args.right_z_range[1])]
+            if args.right_z_range[0] > args.right_z_range[1]:
+                parser.error("--right-z-range and --z-range must overlap")
     if args.no_ct:
         args.ct = None
         return args
@@ -48,6 +67,11 @@ def parse_args(argv=None):
     if args.ct_window is not None and (not np.isfinite(args.ct_window).all() or args.ct_window[0] >= args.ct_window[1]):
         parser.error("--ct-window requires finite MIN < MAX")
     return args
+
+
+def relative_label(record, name, numbers_only):
+    number = record.get("wind_a", "?")
+    return str(number) if numbers_only else f"{name}: {number}"
 
 
 def clip_axis(points, z_range):
@@ -99,11 +123,12 @@ class CTSlices:
         if not all(self.volume.shape):
             raise ValueError("CT array must be nonempty")
         self.low, self.high = 0, self.volume.shape[0] - 1
-        if args.z_range is not None:
-            lo, hi = (np.asarray(args.z_range) - self.origin[0]) / self.scale[0]
+        z_range = args.right_z_range if args.right_z_range is not None else args.z_range
+        if z_range is not None:
+            lo, hi = (np.asarray(z_range) - self.origin[0]) / self.scale[0]
             self.low, self.high = max(0, int(np.ceil(lo))), min(self.high, int(np.floor(hi)))
         if self.low > self.high:
-            raise ValueError("--z-range does not intersect any CT slice")
+            raise ValueError("Selected Z range (--z-range / --right-z-range) does not intersect any CT slice")
         self.thickness = self.scale[0] if args.slice_thickness is None else args.slice_thickness
         if not np.isfinite(self.thickness) or self.thickness <= 0:
             raise ValueError("--slice-thickness must be positive and finite")
@@ -199,7 +224,7 @@ class SlicePanel:
                 pair_count += 1
                 if not self.args.hide_labels and self.visible["Pairs"]:
                     for record in records:
-                        self.annotations.append(self.ax.annotate(f"{name}: {record.get('wind_a', '?')}",
+                        self.annotations.append(self.ax.annotate(relative_label(record, name, self.args.winding_labels_only),
                             record["p"][:2], xytext=(5, 5), textcoords="offset points", fontsize=7, color="red"))
         z = self.source.z(self.index)
         on_axis = len(self.axis) > 0 and self.axis[0, 2] <= z <= self.axis[-1, 2]
@@ -251,6 +276,17 @@ def build_figure(args):
         points = np.asarray([p["p"] for p in records], dtype=float).reshape(-1, 3)
         if len(points) and (args.z_range is None or np.all((points[:, 2] >= args.z_range[0]) & (points[:, 2] <= args.z_range[1]))):
             relatives.append((points, records, group.get("name", "")))
+    right_groups, right_relatives, right_axis = groups, relatives, axis
+    if args.right_z_range is not None:
+        lo, hi = args.right_z_range
+        right_groups = []
+        for points, color in groups:
+            selected = points[(points[:, 2] >= lo) & (points[:, 2] <= hi)]
+            if len(selected):
+                right_groups.append((selected, color))
+        right_relatives = [(points, records, name) for points, records, name in relatives
+                           if np.all((points[:, 2] >= lo) & (points[:, 2] <= hi))]
+        right_axis = clip_axis(axis, args.right_z_range)
     source = CTSlices(args) if args.ct else None
     fig = plt.figure(figsize=(15, 9) if source else (14, 7), constrained_layout=True)
     grid = fig.add_gridspec(2, 2, height_ratios=[1, .16]) if source else fig.add_gridspec(1, 2)
@@ -260,30 +296,35 @@ def build_figure(args):
     for points, color in groups:
         spatial.scatter(*points.T, s=5, color=color, alpha=.65)
         all_points.extend(points)
-        if source is None:
-            planar.scatter(*points[:, :2].T, s=5, color=color, alpha=.65)
     for points, records, name in relatives:
         spatial.plot(*points.T, "r.-", linewidth=2, markersize=8)
         all_points.extend(points)
-        if source is None:
+    if source is None:
+        for points, color in right_groups:
+            planar.scatter(*points[:, :2].T, s=5, color=color, alpha=.65)
+        for points, records, name in right_relatives:
             planar.plot(*points[:, :2].T, "r.-", linewidth=2, markersize=8)
             if not args.hide_labels:
                 for record in records:
-                    planar.annotate(f"{name}: {record.get('wind_a', '?')}", record["p"][:2],
+                    planar.annotate(relative_label(record, name, args.winding_labels_only), record["p"][:2],
                                     xytext=(5, 5), textcoords="offset points", fontsize=7)
     if len(axis):
         all_points.extend(axis)
         spatial.plot(*axis.T, "k--", linewidth=2, label="Umbilicus")
         spatial.legend()
-        if source is None:
-            planar.plot(*axis[:, :2].T, "kx--", label="Umbilicus")
-            planar.legend()
+    if source is None and len(right_axis):
+        planar.plot(*right_axis[:, :2].T, "kx--", label="Umbilicus")
+        planar.legend()
     spatial.set(xlabel="X [original voxels]", ylabel="Y [original voxels]", zlabel="Z [original voxels]", title="3D constraint points")
     if all_points:
         spatial.set_box_aspect(np.maximum(np.ptp(all_points, axis=0), 1) * [1, 1, args.z_exaggeration])
-    planar.set(xlabel="X [original voxels]", ylabel="Y [original voxels]", title="XY projection (all Z slices)")
+    right_range = args.right_z_range if args.right_z_range is not None else args.z_range
+    projection_title = ("XY projection (all Z slices)" if right_range is None else
+                        f"XY projection (original Z={right_range[0]:g} to {right_range[1]:g})")
+    planar.set(xlabel="X [original voxels]", ylabel="Y [original voxels]", title=projection_title)
     planar.set_aspect("equal", adjustable="box")
-    panel = SlicePanel(fig, planar, grid[1, 1], fig.add_subplot(grid[1, 0]), source, groups, relatives, axis, args) if source else None
+    panel = SlicePanel(fig, planar, grid[1, 1], fig.add_subplot(grid[1, 0]), source,
+                       right_groups, right_relatives, right_axis, args) if source else None
     fig.suptitle(f"{len(same)} same-winding groups; {len(relative)} relative groups\n"
                  "Colors identify groups, not absolute windings. Red lines: relative constraints.")
     fig._constraint_slice_panel = panel
