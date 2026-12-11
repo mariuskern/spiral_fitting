@@ -137,6 +137,36 @@ python tiff_to_zarr.py "<input.tiff>" "<output.zarr>" --mul 255
 
 `--mul 255` converts binary masks from 0/1 to 0/255; omit for normal intensities.
 
+## Visualization
+
+### `visualize_patches.py`
+
+Compare Graph patches (blue) and Scrollreading patches (orange) in a rotatable
+3D view alongside a projection or a CT slice overlay.
+Requires NumPy, tifffile and Matplotlib, plus Zarr for CT overlays.
+
+```bash
+python visualize_patches.py --graph ../out/graph_patches \
+    --scrollreading ../out/scrollreading --limit 20 --ct ../data/scan.zarr
+```
+
+| Argument | Purpose |
+| --- | --- |
+| `--graph <path> ...` | Graph tifxyz patch directories or roots searched recursively. Provide `--graph`, `--scrollreading`, or both. |
+| `--scrollreading <path> ...` | Scrollreading tifxyz patch directories or roots searched recursively. See the [`csv2tifxyz` export](../scrollreading/README.md#5-export-tifxyz). |
+| `--match <glob>` | Filter relative patch paths or directly supplied patch directory names (default `*`). |
+| `--limit <count>` | Maximum number of patches loaded per source in path order (default unlimited). |
+| `--ct <path>` | Local CT Zarr group or 3D array from the same scan, in ZYX order. Adds a CT slice overlay. |
+| `--ct-dataset <path>` | Array path inside the CT group (default `0`). |
+| `--ct-origin <x> <y> <z>` | Crop start in XYZ order, in voxels at the selected CT level (default `0 0 0`). For crops from `download_zarr_from_url.py`, reorder `source_origin` from ZYX to XYZ. |
+| `--ct-scale <factor>` | CT voxels per patch coordinate unit (default `1`). Use `0.5` for CT downsampled by a factor of two. |
+| `--left-ct` | Also show the active slice in the 3D view. Requires `--ct`. |
+| `--axis <x/y/z>` | Axis perpendicular to the CT slice or projection (default `z`). |
+| `--slice <index>` | Initial slice index in the local CT array (defaults to the center of the patch bounds along `--axis`, clamped to the array). Requires `--ct`. |
+| `--margin <voxels>` | CT padding around the patches (default `32`). |
+| `--out <path>` | Save both panels to a file such as `view.png` without opening a window. |
+| `-h` / `--help` | Show CLI help. |
+
 ## Other
 
 ### `inspect_zarr.py`
