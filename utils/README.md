@@ -145,6 +145,9 @@ Compare Graph patches (blue) and Scrollreading patches (orange) in a rotatable
 3D view alongside a projection or a CT slice overlay.
 Requires NumPy, tifffile and Matplotlib, plus Zarr for CT overlays.
 
+Checkboxes toggle each patch source in both panels and the **Slice plane** on
+the left. **Z rotation only** resets the 3D view and locks rotation to the Z axis.
+
 ```bash
 python visualize_patches.py --graph ../out/graph_patches \
     --scrollreading ../out/scrollreading --limit 20 --ct ../data/scan.zarr
@@ -156,16 +159,20 @@ python visualize_patches.py --graph ../out/graph_patches \
 | `--scrollreading <path> ...` | Scrollreading tifxyz patch directories or roots searched recursively. See the [`csv2tifxyz` export](../scrollreading/README.md#5-export-tifxyz). |
 | `--match <glob>` | Filter relative patch paths or directly supplied patch directory names (default `*`). |
 | `--limit <count>` | Maximum number of patches loaded per source in path order (default unlimited). |
+| `--left-downsample <N>` | Coarsen only the left 3D patch rendering by a positive integer factor per grid axis (default `1`, full detail). For example, `4` uses roughly 1/16 as many patch triangles. Coordinates, CT data and the right panel stay unchanged. The slice plane always uses a single quad. |
 | `--ct <path>` | Local CT Zarr group or 3D array from the same scan, in ZYX order. Adds a CT slice overlay. |
 | `--ct-dataset <path>` | Array path inside the CT group (default `0`). |
 | `--ct-origin <x> <y> <z>` | Crop start in XYZ order, in voxels at the selected CT level (default `0 0 0`). For crops from `download_zarr_from_url.py`, reorder `source_origin` from ZYX to XYZ. |
 | `--ct-scale <factor>` | CT voxels per patch coordinate unit (default `1`). Use `0.5` for CT downsampled by a factor of two. |
-| `--left-ct` | Also show the active slice in the 3D view. Requires `--ct`. |
+| `--left-ct` | Accepted for compatibility; the plain slice plane is already shown with `--ct`. Requires `--ct`. |
 | `--axis <x/y/z>` | Axis perpendicular to the CT slice or projection (default `z`). |
 | `--slice <index>` | Initial slice index in the local CT array (defaults to the center of the patch bounds along `--axis`, clamped to the array). Requires `--ct`. |
 | `--margin <voxels>` | CT padding around the patches (default `32`). |
 | `--out <path>` | Save both panels to a file such as `view.png` without opening a window. |
 | `-h` / `--help` | Show CLI help. |
+
+Use `--left-downsample 4` or `8` for smoother 3D rotation; the right panel keeps
+full resolution.
 
 ## Other
 

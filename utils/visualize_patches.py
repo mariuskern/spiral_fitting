@@ -14,9 +14,11 @@ def parse_args(argv=None):
                         help="Scrollreading tifxyz exports or roots searched recursively")
     parser.add_argument("--match", default="*", help="Glob matched against each patch's relative path")
     parser.add_argument("--limit", type=int, help="Maximum number of matching patches per source")
+    parser.add_argument("--left-downsample", type=int, default=1, metavar="N",
+                        help="Coarsen only the left 3D rendering by N per grid axis (default: 1)")
     parser.add_argument("--ct", type=Path, help="Local CT Zarr group or array in ZYX order")
     parser.add_argument("--left-ct", action="store_true",
-                        help="Also show the active CT slice in the left 3D view")
+                        help="Show the slice plane on the left (already enabled with --ct)")
     parser.add_argument("--ct-dataset", default="0", help="Array inside the CT group (default: 0)")
     parser.add_argument("--ct-origin", type=float, nargs=3, default=(0, 0, 0), metavar=("X", "Y", "Z"),
                         help="Crop origin in voxels of the selected CT level")
@@ -31,6 +33,8 @@ def parse_args(argv=None):
         parser.error("provide --graph and/or --scrollreading")
     if args.limit is not None and args.limit < 1:
         parser.error("--limit must be positive")
+    if args.left_downsample < 1:
+        parser.error("--left-downsample must be positive")
     if args.margin < 0:
         parser.error("--margin must be nonnegative")
     if args.slice is not None and args.ct is None:
@@ -57,11 +61,28 @@ def find_patches(roots, pattern):
     return found
 
 
+def preview_triangles(grid, factor):
+    """Coarsen a display mesh, keeping grid edges and excluding blocks with holes."""
+    import numpy as np
+
+    rows, cols = [np.unique(np.r_[np.arange(0, size - 1, factor), size - 1])
+                  for size in grid.shape[:2]]
+    coarse = grid[np.ix_(rows, cols)]
+    valid = np.isfinite(grid).all(-1) & ~(grid == -1).all(-1)
+    quads = valid[:-1, :-1] & valid[:-1, 1:] & valid[1:, :-1] & valid[1:, 1:]
+    # Every original quad in a coarse block must be valid; do not bridge holes.
+    quads = np.logical_and.reduceat(quads, rows[:-1], axis=0)
+    quads = np.logical_and.reduceat(quads, cols[:-1], axis=1)
+    tl, tr = coarse[:-1, :-1][quads], coarse[:-1, 1:][quads]
+    bl, br = coarse[1:, :-1][quads], coarse[1:, 1:][quads]
+    return np.concatenate((np.stack((bl, tl, tr), axis=1), np.stack((bl, tr, br), axis=1)))
+
+
 def load_patches(args, grid_triangles):
     import numpy as np
     import tifffile
 
-    patches = []
+    patches, left_patches = [], []
     for source, roots, color in (("Graph", args.graph, "#29b6f6"),
                                  ("Scrollreading", args.scrollreading, "#ff9800")):
         found = find_patches(roots, args.match)
@@ -78,23 +99,31 @@ def load_patches(args, grid_triangles):
                 print(f"Skipping patch without valid mesh quads: {path}", flush=True)
                 continue
             patches.append((source, color, triangles))
+            preview = triangles if args.left_downsample == 1 else preview_triangles(grid, args.left_downsample)
+            if not len(preview):
+                # Keep small or fragmented patches visible if no coarse block survives.
+                preview = triangles
+            left_patches.append((source, color, preview))
             print(f"{source}: {name}", flush=True)
             count += 1
             if count == args.limit:
                 break
     if not patches:
         raise ValueError("No matching tifxyz patches with valid mesh quads")
-    return patches
+    return patches, left_patches
 
 
-def show_meshes(ax, patches):
+def show_meshes(ax, patches, left_patches, source_artists=None):
     import numpy as np
     from mpl_toolkits.mplot3d.art3d import Poly3DCollection
 
     lower = np.min([mesh.min(axis=(0, 1)) for _, _, mesh in patches], axis=0)
     upper = np.max([mesh.max(axis=(0, 1)) for _, _, mesh in patches], axis=0)
-    for _, color, mesh in patches:
-        ax.add_collection3d(Poly3DCollection(mesh, facecolor=color, alpha=0.65))
+    for source, color, mesh in left_patches:
+        collection = Poly3DCollection(mesh, facecolor=color, alpha=0.65)
+        ax.add_collection3d(collection)
+        if source_artists is not None:
+            source_artists.setdefault(source, []).append(collection)
     for axis, lo, hi in zip("xyz", lower, upper):
         if lo == hi:
             lo, hi = lo - 0.5, hi + 0.5
@@ -103,13 +132,15 @@ def show_meshes(ax, patches):
     ax.set_box_aspect(np.maximum(upper - lower, 1))
 
 
-def show_projection(ax, patches, axis):
+def show_projection(ax, patches, axis, source_artists=None):
     from matplotlib.collections import PolyCollection
 
     horizontal, vertical = [i for i in range(3) if "xyz"[i] != axis]
-    for _, color, mesh in patches:
-        ax.add_collection(PolyCollection(mesh[..., [horizontal, vertical]],
-                                         facecolors=[color], alpha=0.65))
+    for source, color, mesh in patches:
+        collection = PolyCollection(mesh[..., [horizontal, vertical]], facecolors=[color], alpha=0.65)
+        ax.add_collection(collection)
+        if source_artists is not None:
+            source_artists.setdefault(source, []).append(collection)
     ax.autoscale_view()
     ax.set_aspect("equal", adjustable="box")
     labels = "XYZ"[horizontal] + "XYZ"[vertical]
@@ -117,11 +148,13 @@ def show_projection(ax, patches, axis):
            ylabel=f"{labels[1]} [patch voxels]")
 
 
-def show_ct(fig, ax, patches, args, intersect_triangles, slider_slot=None, spatial=None):
+def show_ct(fig, ax, patches, args, intersect_triangles, slider_slot=None, spatial=None,
+            source_artists=None, plane_artists=None):
     import numpy as np
     import zarr
     from matplotlib.collections import LineCollection, PolyCollection
     from matplotlib.widgets import Slider
+    from mpl_toolkits.mplot3d.art3d import Poly3DCollection
 
     ct = zarr.open(str(args.ct), mode="r")
     if not isinstance(ct, zarr.Array):
@@ -158,16 +191,25 @@ def show_ct(fig, ax, patches, args, intersect_triangles, slider_slot=None, spati
     image = ax.imshow(data, extent=extent, cmap="gray", interpolation="nearest")
     ax.set(xlabel=f'{"XYZ"[horizontal]} [CT voxels]', ylabel=f'{"XYZ"[vertical]} [CT voxels]')
     lines, faces = [], []
-    for _, color, _ in patches:
+    for source, color, _ in patches:
         lines.append(LineCollection([], colors=[color], linewidths=1.1))
         faces.append(PolyCollection([], facecolors=[color], alpha=0.35))
         ax.add_collection(lines[-1])
         ax.add_collection(faces[-1])
+        if source_artists is not None:
+            source_artists.setdefault(source, []).extend((lines[-1], faces[-1]))
 
-    ct_plane = None
+    if plane_artists is None:
+        plane_artists = []
+    if spatial is not None:
+        slice_plane = Poly3DCollection([], facecolors="#e040fb", alpha=0.12)
+        spatial.add_collection3d(slice_plane, autolim=False)
+        # A Line3D outline stays legible when 3D collection depth sorting puts
+        # the translucent surface behind an entire patch collection.
+        outline, = spatial.plot([], [], [], color="#c218e8", linewidth=2, zorder=10000)
+        plane_artists.extend((slice_plane, outline))
 
     def update(position, data=None):
-        nonlocal ct_plane
         data = read_slice(position) if data is None else data
         image.set_data(data)
         finite = data[np.isfinite(data)]
@@ -178,21 +220,14 @@ def show_ct(fig, ax, patches, args, intersect_triangles, slider_slot=None, spati
             coplanar = np.all(mesh[..., 2] == position, axis=1)
             face.set_verts(mesh[coplanar, :, :2])
         if spatial is not None:
-            if ct_plane is not None:
-                ct_plane.remove()
-            # Bound the face count of the 3D preview while retaining the full
-            # resolution and exact voxel extents in the right-hand panel.
-            rows, cols = (min(size, 128) for size in data.shape)
-            u = np.linspace(*extent[:2], cols + 1)
-            v = np.linspace(extent[2], extent[3], rows + 1)
-            uu, vv = np.meshgrid(u, v)
-            coordinates = np.stack((uu, vv, np.full_like(uu, position)), axis=0)
-            coordinates = coordinates[np.argsort(order)]
-            coordinates = (coordinates + np.asarray(args.ct_origin)[:, None, None]) / args.ct_scale
-            samples = data[np.ix_(np.linspace(0, data.shape[0] - 1, rows).astype(int),
-                                  np.linspace(0, data.shape[1] - 1, cols).astype(int))]
-            ct_plane = spatial.plot_surface(*coordinates, facecolors=image.to_rgba(samples),
-                                            rstride=1, cstride=1, shade=False, alpha=0.45)
+            corners = np.array([[extent[0], extent[2], position],
+                                [extent[1], extent[2], position],
+                                [extent[1], extent[3], position],
+                                [extent[0], extent[3], position],
+                                [extent[0], extent[2], position]])
+            corners = (corners[:, np.argsort(order)] + args.ct_origin) / args.ct_scale
+            slice_plane.set_verts([corners[:4]])
+            outline.set_data_3d(*corners.T)
         ax.set_title(f"{args.axis.upper()} = {int(position)}")
         fig.canvas.draw_idle()
 
@@ -203,6 +238,84 @@ def show_ct(fig, ax, patches, args, intersect_triangles, slider_slot=None, spati
         slider.on_changed(update)
         return slider
     return None
+
+
+def add_source_controls(fig, slot, source_artists):
+    """Toggle each source in both panels without changing the view or CT image."""
+    from matplotlib.widgets import CheckButtons
+
+    labels = list(source_artists)
+    controls = CheckButtons(fig.add_subplot(slot), labels, [True] * len(labels))
+
+    def toggle(source):
+        visible = controls.get_status()[labels.index(source)]
+        for artist in source_artists[source]:
+            artist.set_visible(visible)
+        fig.canvas.draw_idle()
+
+    controls.on_clicked(toggle)
+    return controls
+
+
+def add_rotation_control(fig, slot, spatial, plane_artists=None):
+    """Lock mouse rotation to world Z, resetting the initial camera and limits."""
+    from matplotlib.widgets import CheckButtons
+
+    initial_angles = spatial.elev, spatial.azim, spatial.roll
+    initial_limits = spatial.get_xlim(), spatial.get_ylim(), spatial.get_zlim()
+    rotate_buttons = list(spatial._rotate_btn)
+    pan_buttons, zoom_buttons = list(spatial._pan_btn), list(spatial._zoom_btn)
+    labels, active = ["Z rotation only"], [False]
+    if plane_artists:
+        labels.append("Slice plane")
+        active.append(True)
+    controls = CheckButtons(fig.add_subplot(slot), labels, active)
+    drag = None
+
+    def toggle(_label):
+        nonlocal drag
+        if _label == "Slice plane":
+            for artist in plane_artists:
+                artist.set_visible(controls.get_status()[1])
+            fig.canvas.draw_idle()
+            return
+        drag = None
+        locked = controls.get_status()[0]
+        spatial.mouse_init(rotate_btn=[] if locked else rotate_buttons,
+                           pan_btn=pan_buttons, zoom_btn=zoom_buttons)
+        if locked:
+            spatial.view_init(elev=initial_angles[0], azim=initial_angles[1],
+                              roll=initial_angles[2], vertical_axis="z")
+            spatial.set_xlim(initial_limits[0])
+            spatial.set_ylim(initial_limits[1])
+            spatial.set_zlim(initial_limits[2])
+        fig.canvas.draw_idle()
+
+    def press(event):
+        nonlocal drag
+        if (controls.get_status()[0] and event.inaxes is spatial
+                and event.button in rotate_buttons and spatial.get_navigate_mode() is None):
+            drag = event.x, spatial.azim
+
+    def move(event):
+        if drag is None or event.inaxes is not spatial or spatial.get_navigate_mode() is not None:
+            return
+        start_x, start_azim = drag
+        spatial.view_init(elev=initial_angles[0],
+                          azim=start_azim - 180 * (event.x - start_x) / spatial.bbox.width,
+                          roll=initial_angles[2], vertical_axis="z")
+        fig.canvas.draw_idle()
+
+    def release(_event):
+        nonlocal drag
+        drag = None
+
+    controls.on_clicked(toggle)
+    # Widget connections are disconnected with the widget and retained by its lifetime.
+    controls.connect_event("button_press_event", press)
+    controls.connect_event("motion_notify_event", move)
+    controls.connect_event("button_release_event", release)
+    return controls
 
 
 def visualize(args):
@@ -220,25 +333,36 @@ def visualize(args):
 
     if not np.isfinite([args.ct_scale, *args.ct_origin]).all() or args.ct_scale <= 0:
         raise ValueError("--ct-origin must be finite and --ct-scale must be positive and finite")
-    patches = load_patches(args, grid_triangles)
+    patches, left_patches = load_patches(args, grid_triangles)
     fig = plt.figure(figsize=(15, 8), layout="constrained")
+    interactive = not args.out
     interactive_ct = args.ct and not args.out
-    grid = fig.add_gridspec(2, 2, height_ratios=(1, 0.06)) if interactive_ct else fig.add_gridspec(1, 2)
+    grid = fig.add_gridspec(2, 2, height_ratios=(1, 0.10)) if interactive else fig.add_gridspec(1, 2)
     spatial = fig.add_subplot(grid[0, 0], projection="3d")
     planar = fig.add_subplot(grid[0, 1])
     try:
-        # Keep the slider alive while the window is open.
+        # Keep all widgets alive while the window is open.
         slider = None
-        show_meshes(spatial, patches)
+        controls = None
+        rotation_control = None
+        source_artists = {}
+        plane_artists = []
+        show_meshes(spatial, patches, left_patches, source_artists)
         spatial.set_title("3D patches")
         if args.ct:
             slider = show_ct(fig, planar, patches, args, intersect_triangles,
                              slider_slot=grid[1, 1] if interactive_ct else None,
-                             spatial=spatial if args.left_ct else None)
+                             spatial=spatial, source_artists=source_artists,
+                             plane_artists=plane_artists)
         else:
-            show_projection(planar, patches, args.axis)
+            show_projection(planar, patches, args.axis, source_artists)
         colors = {source: color for source, color, _ in patches}
-        spatial.legend(handles=[Patch(color=color, label=source) for source, color in colors.items()])
+        spatial.legend(handles=[Patch(color=color, label=source) for source, color in colors.items()],
+                       loc="upper right")
+        if interactive:
+            control_slots = grid[1, 0].subgridspec(1, 2)
+            controls = add_source_controls(fig, control_slots[0, 0], source_artists)
+            rotation_control = add_rotation_control(fig, control_slots[0, 1], spatial, plane_artists)
         if args.out:
             args.out.parent.mkdir(parents=True, exist_ok=True)
             fig.savefig(args.out, dpi=160, bbox_inches="tight")
