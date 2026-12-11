@@ -218,6 +218,8 @@ default name; it does not determine the fit's voxel size.
 
 All `paths` values are relative to the dataset directory.
 
+> **Note:** Newer versions of Spiral Fitting use a dataset store. For setup instructions, see the [Scroll Prize configuration guide](https://scrollprize.org/tutorial_spiral#configure) and the [Spiral Fitting README](https://github.com/ScrollPrize/villa/blob/main/spiral-fitting/README.md).
+
 ## 8. Run the fit
 
 For the tracks-and-patches dataset above, set this in `../.env`:
